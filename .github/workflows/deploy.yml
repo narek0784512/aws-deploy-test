@@ -1,0 +1,29 @@
+name: Test AWS Connection
+
+on:
+  push:
+    branches: [ main ]
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          # Вставьте ARN вашей роли (он есть на скриншоте в предыдущем сообщении)
+          role-to-assume: arn:aws:iam::164998084799:role/GitHubActionsDeployRole
+          # ВАЖНО: укажите ваш регион AWS (например, us-east-1, eu-central-1 и т.д.)
+          aws-region: us-east-1 
+
+      - name: Test AWS Connection
+        run: |
+          echo "Проверяем, под кем мы вошли в AWS:"
+          aws sts get-caller-identity
