@@ -1,8 +1,9 @@
-name: Test AWS Connection
+name: Deploy via SSM
 
 on:
   push:
     branches: [ main ]
+  workflow_dispatch: 
 
 permissions:
   id-token: write
@@ -18,12 +19,21 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          # Вставьте ARN вашей роли (он есть на скриншоте в предыдущем сообщении)
           role-to-assume: arn:aws:iam::164998084799:role/GitHubActionsDeployRole
-          # ВАЖНО: укажите ваш регион AWS (например, us-east-1, eu-central-1 и т.д.)
-          aws-region: us-east-1 
+          aws-region: us-east-1
 
-      - name: Test AWS Connection
+      - name: Send SSM Command
         run: |
-          echo "Проверяем, под кем мы вошли в AWS:"
-          aws sts get-caller-identity
+          COMMAND_ID=$(aws ssm send-command \
+            --instance-ids "i-001e1b014b4d43fa7" \
+            --document-name "AWS-RunShellScript" \
+            --comment "Test from GitHub Actions" \
+            --parameters 'commands=["echo Hello from GitHub Actions", "whoami", "hostname"]' \
+            --query "Command.CommandId" \
+            --output text)
+
+          echo "Отправлена команда с ID: $COMMAND_ID"
+
+          aws ssm wait command-executed \
+            --command-id "$COMMAND_ID" \
+            --instance-id "i-001e1b014b4d43fa7"
