@@ -1,7 +1,20 @@
 name: Deploy via SSM by Tags
 
-on:
-  workflow_dispatch: 
+on: 
+  pull_request:
+    branches:
+      - main
+      
+  schedule:
+    - cron: '0 19 * * *'
+
+  workflow_dispatch:
+    inputs:
+      file_name:
+        description: 'Имя файла для отправки (например, hello.txt)'
+        default: 'web-server-key.pem'
+        required: true
+        type: string
 
 permissions:
   id-token: write
@@ -28,27 +41,47 @@ jobs:
             --resource-type-filters ec2:instance \
             --query "ResourceTagMappingList[].ResourceARN" \
             --output text | awk -F'/' '{print $NF}')
+          
           if [ -z "$INSTANCE_IDS" ]; then
             echo "Ошибка: Не найдено ни одного инстанса с тегом PatchGroup=prod"
             exit 1
           fi
+          
           echo "Найдены инстансы: $INSTANCE_IDS"
-          # Сохраняем ID в переменную окружения, чтобы использовать на следующем шаге
           echo "TARGET_INSTANCES=$INSTANCE_IDS" >> $GITHUB_ENV
-      - name: Send SSM Command
+
+      - name: Send File via SSM
         run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            FILE_NAME="${{ github.event.inputs.file_name }}"
+          else
+            FILE_NAME="hello.txt"
+          fi
+          
+          echo "Отправляем файл: $FILE_NAME"
+          
+          if [ ! -f "$FILE_NAME" ]; then
+            echo "Ошибка: Файл $FILE_NAME не найден в репозитории!"
+            exit 1
+          fi
+          
+          FILE_BASE64=$(base64 -w 0 "$FILE_NAME")
+          
+          COMMANDS="echo '$FILE_BASE64' | base64 -d > /home/ubuntu/$FILE_NAME"
+          
           COMMAND_ID=$(aws ssm send-command \
             --instance-ids $TARGET_INSTANCES \
             --document-name "AWS-RunShellScript" \
-            --comment "Deploy from GitHub Actions by Tag" \
-            --parameters 'commands=["echo Hello from GitHub Actions", "whoami", "hostname"]' \
+            --comment "Upload $FILE_NAME from GitHub Actions" \
+            --parameters "commands=[\"$COMMANDS\"]" \
             --query "Command.CommandId" \
             --output text)
+          
           echo "Отправлена команда с ID: $COMMAND_ID на инстансы: $TARGET_INSTANCES"
-          # Ждем выполнения для каждого инстанса (цикл нужен, если серверов несколько)
+          
           for INSTANCE in $TARGET_INSTANCES; do
             aws ssm wait command-executed \
               --command-id "$COMMAND_ID" \
               --instance-id "$INSTANCE"
-            echo "Команда успешно выполнена на $INSTANCE"
+            echo "Файл $FILE_NAME успешно отправлен на $INSTANCE"
           done
