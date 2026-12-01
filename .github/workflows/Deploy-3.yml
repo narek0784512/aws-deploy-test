@@ -25,6 +25,7 @@ on:
           - hello.txt
           - web-server-key.pem
           - config.json
+          - table.webp
 
 permissions:
   id-token: write
