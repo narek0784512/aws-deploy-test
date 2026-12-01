@@ -1,4 +1,4 @@
-name: Deploy via SSM by Tags
+name: Deploy via SSM by Tags (No CLI)
 
 on:
   push:
@@ -22,40 +22,17 @@ jobs:
           role-to-assume: arn:aws:iam::164998084799:role/GitHubActionsDeployRole
           aws-region: us-east-1
 
-      - name: Find Instances by Tag
-        id: find_instances
-        run: |
-          INSTANCE_IDS=$(aws resourcegroupstaggingapi get-resources \
-            --tag-filters Key=PatchGroup,Values=prod \
-            --resource-type-filters ec2:instance \
-            --query "ResourceTagMappingList[].ResourceARN" \
-            --output text | awk -F'/' '{print $NF}')
-
-          if [ -z "$INSTANCE_IDS" ]; then
-            echo "Ошибка: Не найдено ни одного инстанса с тегом PatchGroup=prod"
-            exit 1
-          fi
-
-          echo "Найдены инстансы: $INSTANCE_IDS"
-          # Сохраняем ID в переменную окружения, чтобы использовать на следующем шаге
-          echo "TARGET_INSTANCES=$INSTANCE_IDS" >> $GITHUB_ENV
+      - name: Find EC2 Instance by Tag
+        id: find_instance
+        uses: aws-actions/aws-ec2-instance-id-by-tag@v0
+        with:
+          tag-key: 'PatchGroup'
+          tag-value: 'prod'
 
       - name: Send SSM Command
-        run: |
-          COMMAND_ID=$(aws ssm send-command \
-            --instance-ids $TARGET_INSTANCES \
-            --document-name "AWS-RunShellScript" \
-            --comment "Deploy from GitHub Actions by Tag" \
-            --parameters 'commands=["echo Hello from GitHub Actions", "whoami", "hostname"]' \
-            --query "Command.CommandId" \
-            --output text)
-
-          echo "Отправлена команда с ID: $COMMAND_ID на инстансы: $TARGET_INSTANCES"
-
-          # Ждем выполнения для каждого инстанса (цикл нужен, если серверов несколько)
-          for INSTANCE in $TARGET_INSTANCES; do
-            aws ssm wait command-executed \
-              --command-id "$COMMAND_ID" \
-              --instance-id "$INSTANCE"
-            echo "Команда успешно выполнена на $INSTANCE"
-          done
+        uses: aws-actions/aws-ssm-send-command@v1
+        with:
+          instance-ids: ${{ steps.find_instance.outputs.instance-id }}
+          document-name: "AWS-RunShellScript"
+          parameters: '{"commands":["echo Hello from GitHub Actions", "whoami", "hostname"]}'
+          comment: "Deploy from GitHub Actions by Tag"
