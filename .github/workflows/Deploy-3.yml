@@ -49,8 +49,6 @@ jobs:
       - name: Find Instances by Tag
         id: find_instances
         run: |
-          # Если запуск ручной — берем окружение из инпута (prod/test).
-          # Если это PR или расписание — по умолчанию используем 'test'.
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             ENV_NAME="${{ github.event.inputs.target_env }}"
           else
@@ -73,7 +71,7 @@ jobs:
           echo "Найдены инстансы: $INSTANCE_IDS"
           echo "TARGET_INSTANCES=$INSTANCE_IDS" >> $GITHUB_ENV
 
-      - name: Send File via SSM
+      - name: Upload File to S3
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             FILE_NAME="${{ github.event.inputs.file_name }}"
@@ -81,30 +79,34 @@ jobs:
             FILE_NAME="hello.txt"
           fi
           
-          echo "Отправляем файл: $FILE_NAME"
-          
-          if [ ! -f "$FILE_NAME" ]; then
-            echo "Ошибка: Файл $FILE_NAME не найден в репозитории!"
-            exit 1
+          echo "Загружаем $FILE_NAME в S3 (бакет: my-deploy-files)..."
+          aws s3 cp "$FILE_NAME" "s3://my-deploy-files/$FILE_NAME"
+
+      - name: Trigger SSM Document to Download from S3
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            FILE_NAME="${{ github.event.inputs.file_name }}"
+            ENV_NAME="${{ github.event.inputs.target_env }}"
+          else
+            FILE_NAME="hello.txt"
+            ENV_NAME="test"
           fi
           
-          FILE_BASE64=$(base64 -w 0 "$FILE_NAME")
-          
-          COMMANDS="echo '$FILE_BASE64' | base64 -d > /home/ubuntu/$FILE_NAME"
+          echo "Запускаем SSM-документ DownloadFileFromS3 для $FILE_NAME..."
           
           COMMAND_ID=$(aws ssm send-command \
             --instance-ids $TARGET_INSTANCES \
-            --document-name "AWS-RunShellScript" \
-            --comment "Upload $FILE_NAME to ${{ github.event.inputs.target_env }}" \
-            --parameters "commands=[\"$COMMANDS\"]" \
+            --document-name "DownloadFileFromS3" \
+            --parameters "BucketName=my-deploy-files,FileName=$FILE_NAME" \
             --query "Command.CommandId" \
             --output text)
-          
+            
           echo "Отправлена команда с ID: $COMMAND_ID на инстансы: $TARGET_INSTANCES"
           
+          # Ждем выполнения на всех инстансах
           for INSTANCE in $TARGET_INSTANCES; do
             aws ssm wait command-executed \
               --command-id "$COMMAND_ID" \
               --instance-id "$INSTANCE"
-            echo "Файл $FILE_NAME успешно отправлен на $INSTANCE"
+            echo "Файл $FILE_NAME успешно скачан из S3 на $INSTANCE"
           done
